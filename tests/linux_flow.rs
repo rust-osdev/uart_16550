@@ -139,6 +139,8 @@ mod model {
         pub tx_overflows: usize,
         /// Whether the chip has FIFOs. Without, it behaves like a 16450.
         has_fifo: bool,
+        /// The Prescaler Division register, if the chip has one.
+        psd: Option<u8>,
         /// XORed into looped-back data, to simulate a broken loopback path.
         pub loopback_xor: u8,
         /// Register accesses, to catch drivers that spin forever.
@@ -181,6 +183,7 @@ mod model {
                 sent: Vec::new(),
                 tx_overflows: 0,
                 has_fifo: true,
+                psd: None,
                 loopback_xor: 0,
                 accesses: 0,
                 log: Vec::new(),
@@ -191,6 +194,16 @@ mod model {
         pub fn new_16450() -> Self {
             Self {
                 has_fifo: false,
+                ..Self::new()
+            }
+        }
+
+        /// Creates a SIDSA UART 16550 IP core in its reset state. It is a
+        /// 16550A with a write-only Prescaler Division register that replaces
+        /// the LSR while DLAB is set.
+        pub fn new_with_psd() -> Self {
+            Self {
+                psd: Some(0),
                 ..Self::new()
             }
         }
@@ -251,6 +264,11 @@ mod model {
         /// The divisor latch value.
         pub fn divisor(&self) -> u16 {
             u16::from_le_bytes([self.dll, self.dlm])
+        }
+
+        /// The Prescaler Division register, if the chip has one.
+        pub fn psd(&self) -> Option<u8> {
+            self.psd
         }
 
         /// Whether the FIFOs are enabled.
@@ -568,6 +586,8 @@ mod model {
                     self.mcr = value & 0x1f;
                     self.update_msr_lines();
                 }
+                // Bits 7:4 are always zero.
+                LSR if dlab && self.psd.is_some() => self.psd = Some(value & 0x0f),
                 // LSR and MSR are read-only on a 16550A.
                 LSR | MSR => {}
                 SCR => self.scr = value,
@@ -757,6 +777,38 @@ fn startup_clears_stale_interrupt_conditions() {
     assert_eq!(dev.peek(IER), IER_RDI | IER_RLSI | IER_MSI);
     assert_eq!(dev.peek(IIR), IIR_FIFO_ENABLED | IIR_NO_INT);
     assert!(!dev.irq());
+}
+
+/// `init()` programs the prescaler. In the datasheet's example, a PSD of 15
+/// (division by 16) lets a 29.4912 MHz clock use the usual divisors of a
+/// 1.8432 MHz clock.
+#[test]
+fn startup_programs_prescaler() {
+    // SAFETY: The backend is a model; there is no real device.
+    let mut uart = unsafe { Uart16550::new_with_backend(Device16550::new_with_psd()) };
+    let config = Config {
+        frequency: 29_491_200,
+        prescaler_division_factor: Some(15),
+        ..linux_config()
+    };
+    uart.init(config).unwrap();
+
+    let dev = uart.backend();
+    assert_eq!(dev.psd(), Some(15));
+    assert_eq!(dev.divisor(), 12, "9600 baud");
+}
+
+/// Without a prescaler, `init()` doesn't write to the LSR offset, where only
+/// some chips have the PSD register. A 16550A reserves LSR writes for factory
+/// testing.
+#[test]
+fn startup_without_prescaler_doesnt_write_lsr() {
+    let mut uart = new_uart();
+    uart.init(linux_config()).unwrap();
+
+    let lsr_writes = uart.backend().log.iter();
+    let lsr_writes = lsr_writes.filter(|&&(offset, is_write, _)| offset == LSR && is_write);
+    assert_eq!(lsr_writes.count(), 0);
 }
 
 /// An invalid baud rate is reported, and the device stays usable: DLAB is

@@ -124,6 +124,14 @@ pub struct Config {
     /// industry standard 16550 UART). Its purpose is to provide a second
     /// division factor that could be useful in systems which are driven by a
     /// clock multiple of one of the typical frequencies used with this UART.
+    ///
+    /// If this is `Some`, [`Uart16550::init`] writes it to the [`PSD`]
+    /// register. Keep it `None` for chips without that register: their
+    /// [`LSR`] is at the same offset.
+    ///
+    /// [`Uart16550::init`]: crate::Uart16550::init
+    /// [`PSD`]: crate::spec::registers::PSD
+    /// [`LSR`]: crate::spec::registers::LSR
     pub prescaler_division_factor: Option<u32>,
     /// The [`FifoTriggerLevel`]. If this is `Some`, it will also activate the
     /// internal FIFO with size [`FIFO_SIZE`]. If it is None, the internal

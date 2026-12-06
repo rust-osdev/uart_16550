@@ -5,6 +5,8 @@
 ### Bug Fixes
 
 - `offsets::PSD` is 5 instead of 6, as in the datasheet.
+- `Uart16550::init()` writes `Config::prescaler_division_factor` to the PSD
+  register. Before, it only used it to calculate the divisor.
 
 ## 0.9.0 - 2026-10-16
 

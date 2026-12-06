@@ -185,7 +185,7 @@ pub use crate::tty::*;
 #[cfg(any(target_arch = "x86", target_arch = "x86_64", doc))]
 use crate::backend::PioBackend;
 use crate::backend::{Backend, MmioBackend};
-use crate::spec::registers::{DLL, DLM, FCR, IER, ISR, LCR, LSR, MCR, MSR, SPR, offsets};
+use crate::spec::registers::{DLL, DLM, FCR, IER, ISR, LCR, LSR, MCR, MSR, PSD, SPR, offsets};
 use crate::spec::{FIFO_SIZE, NUM_REGISTERS, calc_baud_rate, calc_divisor};
 use core::cmp;
 use core::hint;
@@ -601,6 +601,13 @@ impl<B: Backend> Uart16550<B> {
             let high = ((divisor >> 8) & 0xff) as u8;
             self.backend.write(offsets::DLL as u8, low);
             self.backend.write(offsets::DLM as u8, high);
+
+            // Only some chips have the PSD register. On others, this offset is
+            // the LSR, which must not be written.
+            if let Some(pdf) = self.config.prescaler_division_factor {
+                let psd = PSD::empty().set_pdf(pdf as u8);
+                self.backend.write(offsets::PSD as u8, psd.bits());
+            }
 
             // Clear DLAB
             self.backend.write(offsets::LCR as u8, 0);
