@@ -118,13 +118,6 @@ pub struct Config {
     pub interrupts: IER,
     /// The frequency which typically is [`CLK_FREQUENCY_HZ`].
     pub frequency: u32,
-    /// The optional prescaler division factor.
-    ///
-    /// This is a non-standard functionality (i.e., it is not present in the
-    /// industry standard 16550 UART). Its purpose is to provide a second
-    /// division factor that could be useful in systems which are driven by a
-    /// clock multiple of one of the typical frequencies used with this UART.
-    pub prescaler_division_factor: Option<u32>,
     /// The [`FifoTriggerLevel`]. If this is `Some`, it will also activate the
     /// internal FIFO with size [`FIFO_SIZE`]. If it is None, the internal
     /// FIFO will be disabled (this can break QEMU, see below).
@@ -173,7 +166,6 @@ impl Config {
         // Properties and behavior of the UART
         interrupts: IER::empty(),
         frequency: CLK_FREQUENCY_HZ,
-        prescaler_division_factor: None,
         fifo_trigger_level: Some(FifoTriggerLevel::Fourteen),
 
         // Transmission control
