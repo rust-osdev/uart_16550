@@ -101,6 +101,10 @@ fn main() {
 - There is an integration test that can run as a VM in
   [./integration-test](./integration-test)
 
+## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md).
+
 ## License
 
 This project is licensed under either of
