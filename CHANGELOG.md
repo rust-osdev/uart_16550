@@ -15,6 +15,14 @@
   factor `n`, pass `frequency / (n + 1)`.
 - `ConfigRegisterDump::baud_rate()` returns `None` instead of panicking for a
   divisor of 0, which a UART can have if nobody programmed it.
+- `calc_baud_rate()` returns the effective baud rate rounded to the nearest
+  integer instead of failing when the divisor doesn't divide the clock exactly.
+  `NonIntegerBaudRateError` is removed.
+
+### Bug Fixes
+
+- `ConfigRegisterDump::baud_rate()` no longer panics when the divisor doesn't
+  divide the clock exactly, e.g., because firmware programmed it.
 
 ## 0.9.0 - 2026-10-16
 
