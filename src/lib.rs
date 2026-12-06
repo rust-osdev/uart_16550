@@ -1345,16 +1345,20 @@ impl ConfigRegisterDump {
         (dlm << 8) | dll
     }
 
-    /// Returns the effective [`BaudRate`].
+    /// Returns the effective [`BaudRate`], rounded to the nearest integer, or
+    /// `None` if the divisor is `0` (still unprogrammed).
     ///
-    /// Using [`calc_baud_rate`], you can calculate the effective
-    /// [`BaudRate`].
+    /// See [`calc_baud_rate`].
     #[must_use]
-    pub fn baud_rate(&self, config: &Config) -> BaudRate {
+    pub fn baud_rate(&self, config: &Config) -> Option<BaudRate> {
         let divisor = self.divisor();
-        let baud_rate = calc_baud_rate(config.frequency, divisor as u32)
-            .expect("should be able to calculate baud rate from the given valid values");
-        BaudRate::from_integer(baud_rate)
+        // A master reset of the 16550 doesn't initialize the divisor, so it can
+        // be `0` if nobody programmed it.
+        if divisor == 0 {
+            return None;
+        }
+        let baud_rate = calc_baud_rate(config.frequency, u32::from(divisor));
+        Some(BaudRate::from_integer(baud_rate))
     }
 }
 
@@ -1505,5 +1509,27 @@ mod tests {
             let divisor = divisor & 0xff;
             assert2::check!(divisor == 3);
         }
+    }
+
+    #[test]
+    fn dump_baud_rate_of_unprogrammed_divisor() {
+        let dump = ConfigRegisterDump::default();
+        assert2::check!(dump.baud_rate(&Config::default()) == None);
+    }
+
+    /// Firmware may have programmed a divisor that doesn't divide the clock
+    /// exactly, e.g., Linux with the 100 MHz clock of QEMU's LoongArch `virt`.
+    #[test]
+    fn dump_baud_rate_of_inexact_divisor() {
+        let dump = ConfigRegisterDump {
+            dll: 54,
+            ..Default::default()
+        };
+        let config = Config {
+            frequency: 100_000_000,
+            ..Default::default()
+        };
+        // 100 MHz / (16 * 54) = 115740.74 baud
+        assert2::check!(dump.baud_rate(&config) == Some(BaudRate::Custom(115741)));
     }
 }

@@ -13,8 +13,9 @@ use core::time::Duration;
 use uart_16550::backend::MmioBackend;
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 use uart_16550::backend::PioBackend;
+use uart_16550::spec::calc_divisor;
 use uart_16550::spec::registers::{LSR, MCR};
-use uart_16550::{BaudRate, Config, ConfigRegisterDump, Uart16550};
+use uart_16550::{Config, ConfigRegisterDump, Uart16550};
 
 use crate::device::{Address, Candidate};
 use crate::uefi;
@@ -272,7 +273,7 @@ fn valid_dump(dump: &ConfigRegisterDump, config: &Config) -> bool {
         && !dump.mcr.contains(MCR::LOOP_BACK)
         && dump.lsr.contains(LSR::THR_EMPTY | LSR::TRANSMITTER_EMPTY)
         && dump.isr.bits() & 0xc0 == 0xc0
-        && dump.baud_rate(config) == BaudRate::Baud9600
+        && calc_divisor(config.frequency, config.baud_rate.to_integer()) == Ok(dump.divisor())
 }
 
 /// Prints every crate-exposed configuration register on one diagnostic line.

@@ -13,6 +13,29 @@
   corresponding fields of `NonIntegerBaudRateError` and
   `NonIntegerDivisorError`, `offsets::PSD`, and `registers::PSD`. Instead of a
   factor `n`, pass `frequency / (n + 1)`.
+- `ConfigRegisterDump::baud_rate()` returns `None` instead of panicking for a
+  divisor of 0, which a UART can have if nobody programmed it.
+- `calc_baud_rate()` returns the effective baud rate rounded to the nearest
+  integer instead of failing when the divisor doesn't divide the clock exactly.
+  `NonIntegerBaudRateError` is removed.
+- `calc_divisor()` rounds to the nearest divisor instead of rejecting baud
+  rates that the frequency can't produce exactly. It rejects divisors whose
+  effective baud rate is off by more than the new `MAX_BAUD_RATE_ERROR_PERCENT`
+  (4%) with the new `InvalidDivisorError::Inaccurate`.
+  `InvalidDivisorError::NonInteger` and `NonIntegerDivisorError` are removed.
+  A baud rate of 0 is reported as `OutOfRange` instead of panicking in debug
+  builds.
+
+### New Features
+
+- `Uart16550::init()` accepts frequencies that aren't a multiple of the baud
+  rate, e.g., the 100 MHz clock of QEMU's LoongArch `virt` machine, like Linux,
+  EDK2, and coreboot do.
+
+### Bug Fixes
+
+- `ConfigRegisterDump::baud_rate()` no longer panics when the divisor doesn't
+  divide the clock exactly, e.g., because firmware programmed it.
 
 ## 0.9.0 - 2026-10-16
 

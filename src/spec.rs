@@ -12,6 +12,18 @@ pub use crate::spec::errors::*;
 /// Most typical 16550 clock frequency of 1.8432 Mhz.
 pub const CLK_FREQUENCY_HZ: u32 = 1_843_200;
 
+/// The maximum deviation of the effective from the requested baud rate that
+/// [`calc_divisor`] accepts, in percent.
+///
+/// A receiver with 16x oversampling tolerates at most about 4.5% total
+/// mismatch between both ends for 8N1 frames and about 4.1% for 11-bit frames
+/// such as 8E1 [0] [1]. Above this limit, communication likely fails even if
+/// the remote clock is exact.
+///
+/// [0]: https://web.archive.org/web/2020/https://www.maximintegrated.com/en/design/technical-documents/tutorials/2/2141.html
+/// [1]: https://onlinedocs.microchip.com/oxy/GUID-C699F447-1F83-4028-9A2C-379D019155E3-en-US-5/GUID-3FD21524-1116-412C-8139-B7FBEA62950A.html
+pub const MAX_BAUD_RATE_ERROR_PERCENT: u32 = 4;
+
 /// The maximum size of the internal read and write FIFO.
 ///
 /// Each channel (tx: transmission, rx: reception) has its own queue.
@@ -26,54 +38,6 @@ mod errors {
     use core::error::Error;
     use core::fmt::{self, Display, Formatter};
 
-    /// Error that is returned when [`calc_baud_rate`] could not calculate an even
-    /// baud rate, i.e., a baud rate that is representable as integer.
-    ///
-    /// [`calc_baud_rate`]: crate::spec::calc_baud_rate
-    #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Hash)]
-    pub struct NonIntegerBaudRateError {
-        /// The frequency of the UART 16550.
-        pub frequency: u32,
-        /// The divisor.
-        pub divisor: u32,
-    }
-
-    impl Display for NonIntegerBaudRateError {
-        fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-            write!(
-                f,
-                "Input values do not result in even (integer representable) baud rate! frequency={}, divisor={}",
-                self.frequency, self.divisor
-            )
-        }
-    }
-
-    impl Error for NonIntegerBaudRateError {}
-
-    /// Error that is returned when [`calc_divisor`] could not calculate an even
-    /// baud rate, i.e., a baud rate that is representable as integer.
-    ///
-    /// [`calc_divisor`]: crate::spec::calc_divisor
-    #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Hash)]
-    pub struct NonIntegerDivisorError {
-        /// The frequency of the UART 16550.
-        pub frequency: u32,
-        /// The divisor.
-        pub baud_rate: u32,
-    }
-
-    impl Display for NonIntegerDivisorError {
-        fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-            write!(
-                f,
-                "input values do not result in even (integer representable) baud rate! frequency={}, baud_rate={}",
-                self.frequency, self.baud_rate,
-            )
-        }
-    }
-
-    impl Error for NonIntegerDivisorError {}
-
     /// Error that is returned when [`calc_divisor`] can't calculate a valid
     /// divisor.
     ///
@@ -81,12 +45,22 @@ mod errors {
     #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Hash)]
     #[non_exhaustive]
     pub enum InvalidDivisorError {
-        /// The baud rate doesn't result in an integer divisor.
-        NonInteger(NonIntegerDivisorError),
+        /// The nearest divisor results in an effective baud rate that deviates
+        /// by more than [`MAX_BAUD_RATE_ERROR_PERCENT`] percent from the
+        /// requested one.
+        ///
+        /// [`MAX_BAUD_RATE_ERROR_PERCENT`]: crate::spec::MAX_BAUD_RATE_ERROR_PERCENT
+        Inaccurate {
+            /// The requested baud rate.
+            baud_rate: u32,
+            /// The effective baud rate of the nearest divisor.
+            effective_baud_rate: u32,
+        },
         /// The divisor is outside of the range of the 16-bit divisor latch,
         /// `1..=65535`, e.g., because the baud rate is too low.
         OutOfRange {
-            /// The divisor that is out of range.
+            /// The divisor that is out of range, or `u32::MAX` for a baud rate
+            /// of `0`.
             divisor: u32,
         },
     }
@@ -94,7 +68,14 @@ mod errors {
     impl Display for InvalidDivisorError {
         fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
             match self {
-                Self::NonInteger(e) => write!(f, "{e}"),
+                Self::Inaccurate {
+                    baud_rate,
+                    effective_baud_rate,
+                } => write!(
+                    f,
+                    "baud rate {baud_rate} is too inaccurate: the nearest divisor results in {effective_baud_rate} baud, which is off by more than {}%",
+                    crate::spec::MAX_BAUD_RATE_ERROR_PERCENT
+                ),
                 Self::OutOfRange { divisor } => {
                     write!(f, "divisor {divisor} is out of range (1..=65535)")
                 }
@@ -102,36 +83,30 @@ mod errors {
         }
     }
 
-    impl Error for InvalidDivisorError {
-        fn source(&self) -> Option<&(dyn Error + 'static)> {
-            match self {
-                Self::NonInteger(e) => Some(e),
-                Self::OutOfRange { .. } => None,
-            }
-        }
-    }
+    impl Error for InvalidDivisorError {}
 }
 
-/// Calculates the baud rate from the frequency.
+/// Calculates the effective baud rate from the frequency, rounded to the
+/// nearest integer.
 ///
 /// # Arguments
 /// - `frequency`: The frequency of the microcontroller, typically
 ///   [`CLK_FREQUENCY_HZ`].
 /// - `divisor`: The divisor to use.
-pub fn calc_baud_rate(frequency: u32, divisor: u32) -> Result<u32, NonIntegerBaudRateError> {
+///
+/// # Panics
+///
+/// Panics if `divisor` is `0`.
+#[must_use]
+pub fn calc_baud_rate(frequency: u32, divisor: u32) -> u32 {
     debug_assert_ne!(frequency, 0, "frequency must be non-zero");
-    debug_assert_ne!(divisor, 0, "divisor must be non-zero");
+    assert_ne!(divisor, 0, "divisor must be non-zero");
 
     // Calculate in u64, as this can overflow u32 for large inputs.
     let a = u64::from(frequency);
     let b = 16 * u64::from(divisor);
-
-    if b != 0 && a.is_multiple_of(b) {
-        // The result is at most `frequency`.
-        Ok((a / b) as u32)
-    } else {
-        Err(NonIntegerBaudRateError { frequency, divisor })
-    }
+    // The result is at most `frequency`.
+    div_round_closest(a, b) as u32
 }
 
 /// Similar to [`calc_baud_rate`] but with known baud rate to calculate the
@@ -143,27 +118,62 @@ pub fn calc_frequency(baud_rate: u32, divisor: u32) -> u32 {
     baud_rate * (16 * divisor)
 }
 
-/// Similar to [`calc_baud_rate`] but with known frequency and baud rate to
-/// calculate the divisor.
+/// Calculates the divisor for the baud rate, rounded to the nearest integer.
+///
+/// Like Linux [0], EDK2 [1], and coreboot [2], this accepts baud rates that the
+/// frequency can't produce exactly, e.g., 115200 baud at 100 MHz uses divisor
+/// 54 for an effective 115741 baud (+0.47%). Unlike them, it rejects divisors
+/// whose effective baud rate deviates by more than
+/// [`MAX_BAUD_RATE_ERROR_PERCENT`] percent.
+///
+/// # Arguments
+/// - `frequency`: The frequency of the microcontroller, typically
+///   [`CLK_FREQUENCY_HZ`].
+/// - `baud_rate`: The requested baud rate.
+///
+/// [0]: https://github.com/torvalds/linux/blob/v7.3/drivers/tty/serial/serial_core.c#L567-L581
+/// [1]: https://github.com/tianocore/edk2/blob/4f9eb5c1af0ef0e3edb32b88986bfcb23d7df1de/MdeModulePkg/Library/BaseSerialPortLib16550/BaseSerialPortLib16550.c#L509-L515
+/// [2]: https://github.com/coreboot/coreboot/blob/14b161360b208d1613e84e3db65352eca3ad9882/src/drivers/uart/util.c#L7-L12
 pub fn calc_divisor(frequency: u32, baud_rate: u32) -> Result<u16, InvalidDivisorError> {
     debug_assert_ne!(frequency, 0, "frequency must be non-zero");
-    debug_assert_ne!(baud_rate, 0, "baud_rate must be non-zero");
 
-    // This may look counterintuitive but since
-    // `divisor = frequency / (16 * baud_rate)`, we can reuse `calc_baud_rate`
-    // with different parameters.
-    //
-    // We have good unit test coverage to check that this is indeed the case.
-    let divisor = calc_baud_rate(frequency, baud_rate).map_err(|e| {
-        InvalidDivisorError::NonInteger(NonIntegerDivisorError {
-            frequency: e.frequency,
-            baud_rate,
-        })
-    })?;
-    match u16::try_from(divisor) {
-        Ok(divisor) if divisor != 0 => Ok(divisor),
-        _ => Err(InvalidDivisorError::OutOfRange { divisor }),
+    // A baud rate of 0 would need an infinitely large divisor.
+    if baud_rate == 0 {
+        return Err(InvalidDivisorError::OutOfRange { divisor: u32::MAX });
     }
+
+    // `divisor = frequency / (16 * baud_rate)`, i.e., `a / b`.
+    // Calculate in u64, as this can overflow u32 for large inputs.
+    let a = u64::from(frequency);
+    let b = 16 * u64::from(baud_rate);
+    // The result is at most `frequency`.
+    let divisor = div_round_closest(a, b) as u32;
+    let divisor = match u16::try_from(divisor) {
+        Ok(divisor) if divisor != 0 => divisor,
+        _ => return Err(InvalidDivisorError::OutOfRange { divisor }),
+    };
+
+    // The frequency that would produce `baud_rate` exactly with `divisor`.
+    // It is at most `a + b / 2 <= 2 * a`, so the product below can't
+    // overflow.
+    let exact_frequency = b * u64::from(divisor);
+    // The effective baud rate deviates by the same ratio from `baud_rate` as
+    // `a` from `exact_frequency`.
+    let deviation_hz = a.abs_diff(exact_frequency);
+    let max_deviation_hz = exact_frequency * u64::from(MAX_BAUD_RATE_ERROR_PERCENT) / 100;
+    if deviation_hz > max_deviation_hz {
+        return Err(InvalidDivisorError::Inaccurate {
+            baud_rate,
+            effective_baud_rate: calc_baud_rate(frequency, u32::from(divisor)),
+        });
+    }
+    Ok(divisor)
+}
+
+/// Divides and rounds half up, like Linux' `DIV_ROUND_CLOSEST()` for unsigned
+/// values.
+const fn div_round_closest(dividend: u64, divisor: u64) -> u64 {
+    (dividend + divisor / 2) / divisor
 }
 
 /// Exposes low-level information about the on-chip register layout and provides
@@ -1021,8 +1031,8 @@ pub mod registers {
     /// This is a **read/write** register.
     pub type DLM = u8;
 
-    /// All legal divisors for [`DLL`] and [`DLM`] that can create a valid and
-    /// even baud rate using [`super::calc_baud_rate`].
+    /// All legal divisors for [`DLL`] and [`DLM`] that create an exact
+    /// (integer) baud rate at [`super::CLK_FREQUENCY_HZ`].
     #[allow(missing_docs)]
     #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
     #[repr(u16)]
@@ -1131,21 +1141,17 @@ mod tests {
 
     #[test]
     fn test_calc_baud_rate() {
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 1), Ok(115200));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 2), Ok(57600));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 3), Ok(38400));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 6), Ok(19200));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 9), Ok(12800));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 12), Ok(9600));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 15), Ok(7680));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 16), Ok(7200));
-        assert_eq!(
-            calc_baud_rate(CLK_FREQUENCY_HZ, 73),
-            Err(NonIntegerBaudRateError {
-                frequency: CLK_FREQUENCY_HZ,
-                divisor: 73,
-            })
-        );
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 1), 115200);
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 2), 57600);
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 3), 38400);
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 6), 19200);
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 9), 12800);
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 12), 9600);
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 15), 7680);
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 16), 7200);
+        // 1578.08 and 115740.74 baud.
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 73), 1578);
+        assert_eq!(calc_baud_rate(100_000_000, 54), 115741);
     }
 
     #[test]
@@ -1171,20 +1177,66 @@ mod tests {
         assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 7680), Ok(15));
         assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 7200), Ok(16));
         assert_eq!(
-            calc_divisor(CLK_FREQUENCY_HZ, 7211),
-            Err(InvalidDivisorError::NonInteger(NonIntegerDivisorError {
-                frequency: CLK_FREQUENCY_HZ,
-                baud_rate: 7211,
-            }))
-        );
-        assert_eq!(
             calc_divisor(CLK_FREQUENCY_HZ, 1),
             Err(InvalidDivisorError::OutOfRange { divisor: 115200 })
         );
-        assert!(matches!(
+        assert_eq!(
             calc_divisor(CLK_FREQUENCY_HZ, u32::MAX),
-            Err(InvalidDivisorError::NonInteger(_))
-        ));
+            Err(InvalidDivisorError::OutOfRange { divisor: 0 })
+        );
+        assert_eq!(
+            calc_divisor(CLK_FREQUENCY_HZ, 0),
+            Err(InvalidDivisorError::OutOfRange { divisor: u32::MAX })
+        );
+    }
+
+    #[test]
+    fn calc_divisor_rounds_to_nearest() {
+        // From the PC16550D datasheet's divisor table.
+        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 110), Ok(1047));
+        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 7211), Ok(16));
+        // QEMU LoongArch virt (+0.47%) and Loongson LS2K1000 (-0.27%).
+        assert_eq!(calc_divisor(100_000_000, 115200), Ok(54));
+        assert_eq!(calc_divisor(125_000_000, 115200), Ok(68));
+        // Still accepted with -3.12%.
+        assert_eq!(calc_divisor(25_000_000, 115200), Ok(14));
+    }
+
+    #[test]
+    fn calc_divisor_rejects_inaccurate() {
+        assert_eq!(
+            calc_divisor(8_000_000, 115200),
+            Err(InvalidDivisorError::Inaccurate {
+                baud_rate: 115200,
+                effective_baud_rate: 125000,
+            })
+        );
+        // A divisor of 0.5 rounds up to 1.
+        assert_eq!(
+            calc_divisor(CLK_FREQUENCY_HZ, 230400),
+            Err(InvalidDivisorError::Inaccurate {
+                baud_rate: 230400,
+                effective_baud_rate: 115200,
+            })
+        );
+
+        // Exactly 4% off in both directions is accepted, a bit more is not.
+        assert_eq!(calc_divisor(16_640_000, 1_000_000), Ok(1));
+        assert_eq!(
+            calc_divisor(16_640_016, 1_000_000),
+            Err(InvalidDivisorError::Inaccurate {
+                baud_rate: 1_000_000,
+                effective_baud_rate: 1_040_001,
+            })
+        );
+        assert_eq!(calc_divisor(15_360_000, 1_000_000), Ok(1));
+        assert_eq!(
+            calc_divisor(15_359_984, 1_000_000),
+            Err(InvalidDivisorError::Inaccurate {
+                baud_rate: 1_000_000,
+                effective_baud_rate: 959_999,
+            })
+        );
     }
 
     // ── FCR ──────────────────────────────────────────────────────────────────
