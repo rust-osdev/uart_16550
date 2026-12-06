@@ -266,8 +266,11 @@ pub mod registers {
         /// Prescaler Division.
         ///
         /// This is a non-standard register (i.e., it is not present in the
-        /// industry standard 16550 UART).
-        pub const PSD: usize = 6;
+        /// industry standard 16550 UART). It is write-only, shares its offset
+        /// with [`LSR`], and is only accessible while [`LCR::DLAB`] is set.
+        ///
+        /// [`LCR::DLAB`]: crate::spec::registers::LCR::DLAB
+        pub const PSD: usize = 5;
     }
 
     /// Typing of the data register (RHR / THR).

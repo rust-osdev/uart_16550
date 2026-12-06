@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Bug Fixes
+
+- `offsets::PSD` is 5 instead of 6, as in the datasheet.
+
 ## 0.9.0 - 2026-10-16
 
 This release makes the driver considerably more robust in production use on real
