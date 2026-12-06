@@ -13,6 +13,8 @@
   corresponding fields of `NonIntegerBaudRateError` and
   `NonIntegerDivisorError`, `offsets::PSD`, and `registers::PSD`. Instead of a
   factor `n`, pass `frequency / (n + 1)`.
+- `ConfigRegisterDump::baud_rate()` returns `None` instead of panicking for a
+  divisor of 0, which a UART can have if nobody programmed it.
 
 ## 0.9.0 - 2026-10-16
 

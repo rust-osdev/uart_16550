@@ -272,7 +272,7 @@ fn valid_dump(dump: &ConfigRegisterDump, config: &Config) -> bool {
         && !dump.mcr.contains(MCR::LOOP_BACK)
         && dump.lsr.contains(LSR::THR_EMPTY | LSR::TRANSMITTER_EMPTY)
         && dump.isr.bits() & 0xc0 == 0xc0
-        && dump.baud_rate(config) == BaudRate::Baud9600
+        && dump.baud_rate(config) == Some(BaudRate::Baud9600)
 }
 
 /// Prints every crate-exposed configuration register on one diagnostic line.
