@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Breaking Changes
+
+- The prescaler division factor is removed. This non-standard register
+  unintentionally came into the driver from the datasheet of one specific
+  16550-compatible IP core, the SIDSA UART 16550. Standard 16550s don't have it,
+  and drivers in practice, e.g., Linux, don't use it. The driver also never
+  programmed it. Removed are `Config::prescaler_division_factor`, the last
+  parameter of `calc_baud_rate()`, `calc_divisor()`, and `calc_frequency()`, the
+  corresponding fields of `NonIntegerBaudRateError` and
+  `NonIntegerDivisorError`, `offsets::PSD`, and `registers::PSD`. Instead of a
+  factor `n`, pass `frequency / (n + 1)`.
+
 ## 0.9.0 - 2026-10-16
 
 This release makes the driver considerably more robust in production use on real

@@ -675,7 +675,6 @@ fn linux_config() -> Config {
     Config {
         interrupts: IER::empty(),
         frequency: CLK_FREQUENCY_HZ,
-        prescaler_division_factor: None,
         fifo_trigger_level: Some(FifoTriggerLevel::Eight),
         baud_rate: BaudRate::Baud9600,
         data_bits: WordLength::EightBits,

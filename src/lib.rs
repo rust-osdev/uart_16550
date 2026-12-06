@@ -565,12 +565,8 @@ impl<B: Backend> Uart16550<B> {
     /// on the other side. Otherwise, garbage will be received.
     pub fn init(&mut self, config: Config) -> Result<(), InitError> {
         // Validate the config before touching the device.
-        let divisor = calc_divisor(
-            config.frequency,
-            config.baud_rate.to_integer(),
-            config.prescaler_division_factor,
-        )
-        .map_err(InitError::InvalidBaudRate)?;
+        let divisor = calc_divisor(config.frequency, config.baud_rate.to_integer())
+            .map_err(InitError::InvalidBaudRate)?;
 
         // It is important to set this early as some helpers rely on that.
         self.config = config;
@@ -1356,12 +1352,8 @@ impl ConfigRegisterDump {
     #[must_use]
     pub fn baud_rate(&self, config: &Config) -> BaudRate {
         let divisor = self.divisor();
-        let baud_rate = calc_baud_rate(
-            config.frequency,
-            divisor as u32,
-            config.prescaler_division_factor,
-        )
-        .expect("should be able to calculate baud rate from the given valid values");
+        let baud_rate = calc_baud_rate(config.frequency, divisor as u32)
+            .expect("should be able to calculate baud rate from the given valid values");
         BaudRate::from_integer(baud_rate)
     }
 }

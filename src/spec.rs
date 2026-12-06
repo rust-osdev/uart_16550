@@ -36,16 +36,14 @@ mod errors {
         pub frequency: u32,
         /// The divisor.
         pub divisor: u32,
-        /// The optional prescaler division factor.
-        pub prescaler_division_factor: Option<u32>,
     }
 
     impl Display for NonIntegerBaudRateError {
         fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
             write!(
                 f,
-                "Input values do not result in even (integer representable) baud rate! frequency={}, divisor={}, prescaler_division_factor={:?}",
-                self.frequency, self.divisor, self.prescaler_division_factor
+                "Input values do not result in even (integer representable) baud rate! frequency={}, divisor={}",
+                self.frequency, self.divisor
             )
         }
     }
@@ -62,16 +60,14 @@ mod errors {
         pub frequency: u32,
         /// The divisor.
         pub baud_rate: u32,
-        /// The optional prescaler division factor.
-        pub prescaler_division_factor: Option<u32>,
     }
 
     impl Display for NonIntegerDivisorError {
         fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
             write!(
                 f,
-                "input values do not result in even (integer representable) baud rate! frequency={}, baud_rate={}, prescaler_division_factor={:?}",
-                self.frequency, self.baud_rate, self.prescaler_division_factor,
+                "input values do not result in even (integer representable) baud rate! frequency={}, baud_rate={}",
+                self.frequency, self.baud_rate,
             )
         }
     }
@@ -122,77 +118,45 @@ mod errors {
 /// - `frequency`: The frequency of the microcontroller, typically
 ///   [`CLK_FREQUENCY_HZ`].
 /// - `divisor`: The divisor to use.
-/// - `prescaler_division_factor`: An optional additional division factor in
-///   some more modern UART 16550 variants.
-pub fn calc_baud_rate(
-    frequency: u32,
-    divisor: u32,
-    prescaler_division_factor: Option<u32>,
-) -> Result<u32, NonIntegerBaudRateError> {
+pub fn calc_baud_rate(frequency: u32, divisor: u32) -> Result<u32, NonIntegerBaudRateError> {
     debug_assert_ne!(frequency, 0, "frequency must be non-zero");
     debug_assert_ne!(divisor, 0, "divisor must be non-zero");
-    debug_assert!(
-        prescaler_division_factor.is_none_or(|psd| psd <= 0xF),
-        "prescaler_division_factor must fit in a nibble (0..=15), got {:?}",
-        prescaler_division_factor
-    );
 
-    let psd = prescaler_division_factor.unwrap_or(0);
     // Calculate in u64, as this can overflow u32 for large inputs.
     let a = u64::from(frequency);
-    let b = 16 * (u64::from(psd) + 1) * u64::from(divisor);
+    let b = 16 * u64::from(divisor);
 
     if b != 0 && a.is_multiple_of(b) {
         // The result is at most `frequency`.
         Ok((a / b) as u32)
     } else {
-        Err(NonIntegerBaudRateError {
-            frequency,
-            prescaler_division_factor,
-            divisor,
-        })
+        Err(NonIntegerBaudRateError { frequency, divisor })
     }
 }
 
 /// Similar to [`calc_baud_rate`] but with known baud rate to calculate the
 /// frequency.
 #[must_use]
-pub fn calc_frequency(baud_rate: u32, divisor: u32, prescaler_division_factor: Option<u32>) -> u32 {
+pub fn calc_frequency(baud_rate: u32, divisor: u32) -> u32 {
     debug_assert_ne!(divisor, 0, "divisor must be non-zero");
     debug_assert_ne!(baud_rate, 0, "baud_rate must be non-zero");
-    debug_assert!(
-        prescaler_division_factor.is_none_or(|psd| psd <= 0xF),
-        "prescaler_division_factor must fit in a nibble (0..=15), got {:?}",
-        prescaler_division_factor
-    );
-    let psd = prescaler_division_factor.unwrap_or_default();
-    baud_rate * (16 * (psd + 1) * divisor)
+    baud_rate * (16 * divisor)
 }
 
 /// Similar to [`calc_baud_rate`] but with known frequency and baud rate to
 /// calculate the divisor.
-pub fn calc_divisor(
-    frequency: u32,
-    baud_rate: u32,
-    prescaler_division_factor: Option<u32>,
-) -> Result<u16, InvalidDivisorError> {
+pub fn calc_divisor(frequency: u32, baud_rate: u32) -> Result<u16, InvalidDivisorError> {
     debug_assert_ne!(frequency, 0, "frequency must be non-zero");
     debug_assert_ne!(baud_rate, 0, "baud_rate must be non-zero");
-    debug_assert!(
-        prescaler_division_factor.is_none_or(|psd| psd <= 0xF),
-        "prescaler_division_factor must fit in a nibble (0..=15), got {:?}",
-        prescaler_division_factor
-    );
 
     // This may look counterintuitive but since
     // `divisor = frequency / (16 * baud_rate)`, we can reuse `calc_baud_rate`
     // with different parameters.
     //
     // We have good unit test coverage to check that this is indeed the case.
-    let divisor = calc_baud_rate(frequency, baud_rate, prescaler_division_factor).map_err(|e| {
+    let divisor = calc_baud_rate(frequency, baud_rate).map_err(|e| {
         InvalidDivisorError::NonInteger(NonIntegerDivisorError {
             frequency: e.frequency,
-            prescaler_division_factor: e.prescaler_division_factor,
             baud_rate,
         })
     })?;
@@ -262,12 +226,6 @@ pub mod registers {
         ///
         /// This is the high byte of the 16 bit divisor.
         pub const DLM: usize = 1;
-
-        /// Prescaler Division.
-        ///
-        /// This is a non-standard register (i.e., it is not present in the
-        /// industry standard 16550 UART).
-        pub const PSD: usize = 6;
     }
 
     /// Typing of the data register (RHR / THR).
@@ -677,8 +635,8 @@ pub mod registers {
             const SET_BREAK = 1 << 6;
             /// This is Divisor Latch Access Bit (DLAB).
             ///
-            /// This bit **must** be set in order to access the [`DLL`],
-            /// [`DLM`], and [`PSD`].
+            /// This bit **must** be set in order to access the [`DLL`] and
+            /// [`DLM`].
             const DLAB = 1 << 7;
         }
     }
@@ -1160,120 +1118,71 @@ pub mod registers {
         Divisor38400,
         Divisor57600,
     }
-
-    bitflags! {
-        /// Typing of the Prescaler Division (PSD) register.
-        ///
-        /// This is a non-standard register (i.e., it is not present in the
-        /// industry standard 16550 UART). Its purpose is to provide a second
-        /// division factor that could be useful in systems which are driven by
-        /// a clock multiple of one of the typical frequencies used with this
-        /// UART.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-        pub struct PSD: u8 {
-            /// Prescaler's Division Factor (bit 0).
-            const PDF0 = 1 << 0;
-            /// Prescaler's Division Factor (bit 1).
-            const PDF1 = 1 << 1;
-            /// Prescaler's Division Factor (bit 2).
-            const PDF2 = 1 << 2;
-            /// Prescaler's Division Factor (bit 3).
-            const PDF3 = 1 << 3;
-            /// Reserved.
-            const _RESERVED0 = 1 << 4;
-            /// Reserved.
-            const _RESERVED1 = 1 << 5;
-            /// Reserved.
-            const _RESERVED2 = 1 << 6;
-            /// Reserved.
-            const _RESERVED3 = 1 << 7;
-        }
-    }
-
-    impl PSD {
-        /// Returns the Prescaler's Division Factor (PDF).
-        #[must_use]
-        pub const fn pdf(self) -> u8 {
-            self.bits() & 0xf
-        }
-
-        /// Sets the Prescaler's Division Factor (PDF).
-        #[must_use]
-        pub const fn set_pdf(self, pdf: u8) -> Self {
-            debug_assert!(pdf <= 0xf, "pdf must fit in a nibble (0..=15)");
-            let mask = 0xf_u8;
-            let with_relevant_bits_cleared = self.bits() & !mask;
-            let base = with_relevant_bits_cleared | (pdf & 0xf);
-            Self::from_bits_retain(base)
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::spec::registers::{
-        FCR, FifoTriggerLevel, ISR, InterruptType, LCR, PSD, Parity, WordLength,
+        FCR, FifoTriggerLevel, ISR, InterruptType, LCR, Parity, WordLength,
     };
 
     // ── Baud rate and divisor ────────────────────────────────────────────────
 
     #[test]
     fn test_calc_baud_rate() {
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 1, None), Ok(115200));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 2, None), Ok(57600));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 3, None), Ok(38400));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 6, None), Ok(19200));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 9, None), Ok(12800));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 12, None), Ok(9600));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 15, None), Ok(7680));
-        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 16, None), Ok(7200));
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 1), Ok(115200));
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 2), Ok(57600));
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 3), Ok(38400));
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 6), Ok(19200));
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 9), Ok(12800));
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 12), Ok(9600));
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 15), Ok(7680));
+        assert_eq!(calc_baud_rate(CLK_FREQUENCY_HZ, 16), Ok(7200));
         assert_eq!(
-            calc_baud_rate(CLK_FREQUENCY_HZ, 73, None),
+            calc_baud_rate(CLK_FREQUENCY_HZ, 73),
             Err(NonIntegerBaudRateError {
                 frequency: CLK_FREQUENCY_HZ,
                 divisor: 73,
-                prescaler_division_factor: None,
             })
         );
     }
 
     #[test]
     fn test_calc_frequency() {
-        assert_eq!(calc_frequency(115200, 1, None), CLK_FREQUENCY_HZ);
-        assert_eq!(calc_frequency(57600, 2, None), CLK_FREQUENCY_HZ);
-        assert_eq!(calc_frequency(38400, 3, None), CLK_FREQUENCY_HZ);
-        assert_eq!(calc_frequency(19200, 6, None), CLK_FREQUENCY_HZ);
-        assert_eq!(calc_frequency(12800, 9, None), CLK_FREQUENCY_HZ);
-        assert_eq!(calc_frequency(9600, 12, None), CLK_FREQUENCY_HZ);
-        assert_eq!(calc_frequency(7680, 15, None), CLK_FREQUENCY_HZ);
-        assert_eq!(calc_frequency(7200, 16, None), CLK_FREQUENCY_HZ);
+        assert_eq!(calc_frequency(115200, 1), CLK_FREQUENCY_HZ);
+        assert_eq!(calc_frequency(57600, 2), CLK_FREQUENCY_HZ);
+        assert_eq!(calc_frequency(38400, 3), CLK_FREQUENCY_HZ);
+        assert_eq!(calc_frequency(19200, 6), CLK_FREQUENCY_HZ);
+        assert_eq!(calc_frequency(12800, 9), CLK_FREQUENCY_HZ);
+        assert_eq!(calc_frequency(9600, 12), CLK_FREQUENCY_HZ);
+        assert_eq!(calc_frequency(7680, 15), CLK_FREQUENCY_HZ);
+        assert_eq!(calc_frequency(7200, 16), CLK_FREQUENCY_HZ);
     }
 
     #[test]
     fn test_calc_divisor() {
-        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 115200, None), Ok(1));
-        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 57600, None,), Ok(2));
-        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 38400, None,), Ok(3));
-        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 19200, None,), Ok(6));
-        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 12800, None,), Ok(9));
-        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 9600, None,), Ok(12));
-        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 7680, None,), Ok(15));
-        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 7200, None,), Ok(16));
+        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 115200), Ok(1));
+        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 57600), Ok(2));
+        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 38400), Ok(3));
+        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 19200), Ok(6));
+        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 12800), Ok(9));
+        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 9600), Ok(12));
+        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 7680), Ok(15));
+        assert_eq!(calc_divisor(CLK_FREQUENCY_HZ, 7200), Ok(16));
         assert_eq!(
-            calc_divisor(CLK_FREQUENCY_HZ, 7211, None),
+            calc_divisor(CLK_FREQUENCY_HZ, 7211),
             Err(InvalidDivisorError::NonInteger(NonIntegerDivisorError {
                 frequency: CLK_FREQUENCY_HZ,
                 baud_rate: 7211,
-                prescaler_division_factor: None,
             }))
         );
         assert_eq!(
-            calc_divisor(CLK_FREQUENCY_HZ, 1, None),
+            calc_divisor(CLK_FREQUENCY_HZ, 1),
             Err(InvalidDivisorError::OutOfRange { divisor: 115200 })
         );
         assert!(matches!(
-            calc_divisor(CLK_FREQUENCY_HZ, u32::MAX, Some(0xf)),
+            calc_divisor(CLK_FREQUENCY_HZ, u32::MAX),
             Err(InvalidDivisorError::NonInteger(_))
         ));
     }
@@ -1480,46 +1389,6 @@ mod tests {
             lcr.parity(),
             Parity::Odd,
             "stale Forced0 bits must be cleared before setting Odd"
-        );
-    }
-
-    // ── PSD ──────────────────────────────────────────────────────────────────
-
-    /// Basic round-trips for `set_pdf` / `pdf`.
-    #[test]
-    fn psd_pdf_roundtrip_zero() {
-        let psd = PSD::empty().set_pdf(0);
-        assert_eq!(psd.pdf(), 0);
-    }
-
-    #[test]
-    fn psd_pdf_roundtrip_max_nibble() {
-        let psd = PSD::empty().set_pdf(0xF);
-        assert_eq!(psd.pdf(), 0xF);
-    }
-
-    /// Verify that set_pdf preserves reserved bits in the upper nibble.
-    #[test]
-    fn psd_set_pdf_preserves_reserved_bits() {
-        // Manually construct a PSD value with a reserved bit set (bit 4).
-        let base = PSD::from_bits_retain(0b0001_0000); // _RESERVED0 set
-        let psd = base.set_pdf(0x5);
-        assert_eq!(psd.pdf(), 0x5, "pdf value must be stored correctly");
-        assert_eq!(
-            psd.bits() & 0b1111_0000,
-            0b0001_0000,
-            "reserved bits must be preserved by set_pdf"
-        );
-    }
-
-    /// Same for PSD: set_pdf called twice must reflect only the last nibble.
-    #[test]
-    fn psd_set_pdf_twice_no_stale_bits() {
-        let psd = PSD::empty().set_pdf(0xF).set_pdf(0x0);
-        assert_eq!(
-            psd.pdf(),
-            0x0,
-            "stale high nibble bits must be cleared before setting 0"
         );
     }
 
