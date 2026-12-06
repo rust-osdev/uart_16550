@@ -117,6 +117,11 @@ pub struct Config {
     /// Interrupts to enable.
     pub interrupts: IER,
     /// The frequency which typically is [`CLK_FREQUENCY_HZ`].
+    ///
+    /// If it isn't a multiple of the baud rate, the divisor is rounded to the
+    /// nearest integer, see [`calc_divisor`].
+    ///
+    /// [`calc_divisor`]: crate::spec::calc_divisor
     pub frequency: u32,
     /// The [`FifoTriggerLevel`]. If this is `Some`, it will also activate the
     /// internal FIFO with size [`FIFO_SIZE`]. If it is None, the internal

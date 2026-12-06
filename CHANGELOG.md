@@ -18,6 +18,19 @@
 - `calc_baud_rate()` returns the effective baud rate rounded to the nearest
   integer instead of failing when the divisor doesn't divide the clock exactly.
   `NonIntegerBaudRateError` is removed.
+- `calc_divisor()` rounds to the nearest divisor instead of rejecting baud
+  rates that the frequency can't produce exactly. It rejects divisors whose
+  effective baud rate is off by more than the new `MAX_BAUD_RATE_ERROR_PERCENT`
+  (4%) with the new `InvalidDivisorError::Inaccurate`.
+  `InvalidDivisorError::NonInteger` and `NonIntegerDivisorError` are removed.
+  A baud rate of 0 is reported as `OutOfRange` instead of panicking in debug
+  builds.
+
+### New Features
+
+- `Uart16550::init()` accepts frequencies that aren't a multiple of the baud
+  rate, e.g., the 100 MHz clock of QEMU's LoongArch `virt` machine, like Linux,
+  EDK2, and coreboot do.
 
 ### Bug Fixes
 

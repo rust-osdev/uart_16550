@@ -763,8 +763,9 @@ fn startup_clears_stale_interrupt_conditions() {
 #[test]
 fn startup_with_invalid_baud_rate_keeps_dlab_clear() {
     let mut uart = new_uart();
+    // The nearest divisor 1 only reaches 115200 baud.
     let config = Config {
-        baud_rate: BaudRate::Custom(7211),
+        baud_rate: BaudRate::Custom(230400),
         ..linux_config()
     };
 
