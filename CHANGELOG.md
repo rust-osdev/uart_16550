@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-07
+
 ### Breaking Changes
 
 - The prescaler division factor is removed. This non-standard register
