@@ -15,12 +15,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
-name = "cfg-if"
-version = "1.0.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
-
-[[package]]
 name = "jiff"
 version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -145,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "uart_16550"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bitflags",
 ]
@@ -161,12 +155,11 @@ dependencies = [
 
 [[package]]
 name = "uefi"
-version = "0.41.0"
+version = "0.42.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "368cef7d94514897e6dad4350945c7910a9f5bf9021191d1c58ee3ec09962697"
+checksum = "f2d6fae816525007804c708e76ebbfc37ee655058de6a1997c892f509027ed31"
 dependencies = [
  "bitflags",
- "cfg-if",
  "jiff",
  "log",
  "ptr_meta",
@@ -189,9 +182,9 @@ dependencies = [
 
 [[package]]
 name = "uefi-raw"
-version = "0.17.0"
+version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3636327a6d88a38c0f2567fb695ec7ba27b3483d1877730486605aa0866da201"
+checksum = "23649c186499c5197ccbf6430639c372f5dba854969370dde06f2174ec30c857"
 dependencies = [
  "bitflags",
  "uguid",
